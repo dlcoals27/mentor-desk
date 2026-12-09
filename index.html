@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light">
 <title>Mentor Desk</title>
+<meta name="claude:search" content="A personal daily planner page. It shows today's plan with the current work block, a short daily read, open tasks with Done and Drop buttons, exam study outlines, and skill progress. Light page with one dark card and an orange accent. A study dashboard or mentor desk.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap" rel="stylesheet">
 <style>
@@ -190,6 +191,15 @@ details.day[open] summary::after{content:"\2212"}
 .row2 .line{display:flex;gap:var(--s3);align-items:baseline;justify-content:space-between}
 .row2 .title{font-weight:500;overflow-wrap:anywhere}
 .row2 .id{font-size:var(--text-xs);color:var(--text-secondary);font-variant-numeric:tabular-nums;margin-right:var(--s2)}
+.row2 .act{display:flex;gap:var(--s2);align-items:center;flex-wrap:wrap;margin-top:var(--s3)}
+.actbtn{min-height:44px;padding:0 var(--s4);border:0;border-radius:var(--r-pill);background:var(--surface-hover);color:var(--text);font:inherit;font-size:var(--text-sm);font-weight:600;cursor:pointer;transition:background var(--fast) var(--ease)}
+.actbtn:hover{background:var(--surface-active)}
+.actbtn.go{background:var(--accent-solid);color:var(--accent-on-solid)}
+.actbtn.go:hover{background:var(--accent-solid-hover)}
+.actbtn:disabled{opacity:.5;cursor:default}
+.act input{flex:1;min-width:140px;min-height:44px;padding:0 var(--s4);border:1px solid var(--neutral-10);border-radius:var(--r-pill);background:var(--card);color:var(--text);font:inherit;font-size:var(--text-sm)}
+.act input:focus{outline:0;border-color:var(--accent-text);box-shadow:0 0 0 2px var(--accent-text)}
+.row2.closing .title{color:var(--text-secondary);text-decoration:line-through}
 .big{font-size:var(--text-xl);line-height:1.3;font-weight:600;letter-spacing:-.01em;margin-top:var(--s2);text-wrap:balance}
 .meter{display:inline-flex;gap:3px;flex:none}
 .meter i{width:14px;height:6px;border-radius:3px;background:var(--neutral-8)}
@@ -527,8 +537,49 @@ nav .count.hot{background:var(--accent-bg-subtle);color:var(--accent-text)}
     if(n===1) return {hot:true,text:"tomorrow"};
     return {hot:false,text:"in "+n+" days"};
   }
-  var asksOpen=false;
+  var asksOpen=false, tasksDoc=null, marks={}, markOpen=null, MARK=/^(Done|Drop): (T\d+)\b/;
+  function sendMark(kind, r, extra){
+    if(!dbRef) return;
+    var text=(kind==="done"?"Done: ":"Drop: ")+r.id+" "+String(r.task||"").slice(0,80)+(extra?" · "+extra.slice(0,300):"");
+    marks[r.id]={kind:kind,id:null}; markOpen=null; renderTasks(tasksDoc);
+    dbRef.collection("inbox").add({ text:text, createdAt:new Date().toISOString(), status:"new" })
+      .catch(function(e){ delete marks[r.id]; renderTasks(tasksDoc); note("That was not saved ("+((e&&e.code)||"error")+"). Try again in a moment."); });
+  }
+  function undoMark(r){
+    var m=marks[r.id]; if(!m || !m.id || !dbRef) return;
+    try{ dbRef.doc("inbox/"+m.id).delete().catch(function(){ note("Could not undo that. Tell your mentor instead."); }); }
+    catch(e){ note("Could not undo that. Tell your mentor instead."); }
+  }
+  function markRow(it, r){
+    if(!dbRef || !/^T\d+$/.test(r.id||"")) return;
+    var act=el("div","act"), m=marks[r.id];
+    if(m){
+      it.className+=" closing";
+      act.appendChild(el("span","pill",(m.kind==="done"?"Marked done":"Dropped")+" · waiting for sync"));
+      if(m.id){ var u=el("button","actbtn","Undo"); u.type="button"; u.addEventListener("click", function(){ undoMark(r); }); act.appendChild(u); }
+    } else if(markOpen && markOpen.id===r.id){
+      var done=markOpen.kind==="done", inp=el("input"); inp.type="text"; inp.maxLength=300;
+      inp.placeholder=done?"Minutes it took (optional)":"Why (optional)";
+      inp.setAttribute("aria-label", done?"Minutes it took, optional":"Why you are dropping it, optional");
+      var ok=el("button","actbtn go",done?"Save as done":"Drop task"); ok.type="button";
+      var no=el("button","actbtn","Cancel"); no.type="button";
+      function go(){ sendMark(markOpen.kind, r, inp.value.trim()); }
+      ok.addEventListener("click", go);
+      inp.addEventListener("keydown", function(ev){ if(ev.key==="Enter"){ ev.preventDefault(); go(); } });
+      no.addEventListener("click", function(){ markOpen=null; renderTasks(tasksDoc); });
+      act.appendChild(inp); act.appendChild(ok); act.appendChild(no);
+      setTimeout(function(){ inp.focus(); }, 0);
+    } else {
+      [["done","Done"],["drop","Drop"]].forEach(function(k){
+        var b=el("button","actbtn",k[1]); b.type="button"; b.setAttribute("aria-label", k[1]+": "+r.id+" "+(r.task||""));
+        b.addEventListener("click", function(){ markOpen={id:r.id,kind:k[0]}; renderTasks(tasksDoc); });
+        act.appendChild(b);
+      });
+    }
+    it.appendChild(act);
+  }
   function renderTasks(d){
+    tasksDoc=d;
     var box=$("tasks"); clear(box);
     var rows=(d && Array.isArray(d.open))?d.open.map(function(r,i){ return {r:r,i:i,n:dueDays(r.due)}; }):[];
     var cnt=$("taskcount");
@@ -552,6 +603,7 @@ nav .count.hot{background:var(--accent-bg-subtle);color:var(--accent-text)}
         var meta=[]; if(r.due && r.due!=="—") meta.push(r.due); if(r.est && r.est!=="—") meta.push("est. "+r.est);
         if(meta.length) it.appendChild(el("p","note",meta.join("  ·  ")));
         if(r.notes) it.appendChild(el("p","note",r.notes));
+        markRow(it, r);
         list.appendChild(it);
       });
       grp.appendChild(list); box.appendChild(grp);
@@ -643,10 +695,13 @@ nav .count.hot{background:var(--accent-bg-subtle);color:var(--accent-text)}
   /* ---- inbox ---- */
   function renderInbox(docs){
     var box=$("inbox"); if(!box) return; clear(box);
-    docs.forEach(function(s){
+    var next={};
+    docs.forEach(function(s){ var d=s.data()||{}, m=MARK.exec(d.text||""); if(m && d.status==="new" && !next[m[2]]) next[m[2]]={kind:m[1]==="Done"?"done":"drop",id:s.id}; });
+    marks=next; if(tasksDoc) renderTasks(tasksDoc);
+    docs.slice(0,5).forEach(function(s){
       var d=s.data()||{}, done=d.status==="synced", row=el("div","row");
       row.appendChild(el("span",null,d.text||""));
-      row.appendChild(el("span","pill"+(done?" ok":""), done?"Planned":"Waiting for sync"));
+      row.appendChild(el("span","pill"+(done?" ok":""), done?(MARK.test(d.text||"")?"Recorded":"Planned"):"Waiting for sync"));
       box.appendChild(row);
       if(d.reply) box.appendChild(el("p","note",d.reply));
     });
@@ -701,7 +756,7 @@ nav .count.hot{background:var(--accent-bg-subtle);color:var(--accent-text)}
     watch("state/evidence", renderEvidence);
     watch("state/study", renderStudy);
     watch("state/meta", function(d){ syncedAt=d&&d.syncedAt?d.syncedAt:null; renderSync(); });
-    db.collection("inbox").orderBy("createdAt","desc").limit(5).onSnapshot(function(q){ live(q); renderInbox(q.docs); }, dead);
+    db.collection("inbox").orderBy("createdAt","desc").limit(40).onSnapshot(function(q){ live(q); renderInbox(q.docs); }, dead);
   }
 
   /* ---- phone build: records arrive encrypted, the key stays on this phone ---- */
