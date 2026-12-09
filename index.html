@@ -284,7 +284,25 @@ nav .count.hot{background:var(--accent-bg-subtle);color:var(--accent-text)}
       <div id="asks"></div>
     </section>
 
-        <section class="card setup" id="pushcard" hidden style="margin-top:16px">
+    <!--ADD-START-->
+    <form class="add" id="addform">
+      <label for="tasktext" hidden>Add a task or tell your mentor something</label>
+      <textarea id="tasktext" rows="1" maxlength="2000" placeholder="Add a task, or tell your mentor what changed…"></textarea>
+      <button id="addbtn" type="submit" aria-label="Send to your mentor">+</button>
+    </form>
+    <p class="msg err" id="adderr" role="alert" hidden></p>
+    <p class="msg good" id="saved" role="status" hidden>Saved. Your mentor reads it at the next sync, within the hour.</p>
+    <p class="note" style="padding:var(--s2) var(--s2) 0">For example: a new task with its deadline · “dinner came up 6:30–7:45” · “finished the mock, 80 min” · “not confident on recursion”.</p>
+    <div class="inbox" id="inbox"></div>
+    <!--ADD-END-->
+    <section class="card setup" id="writecard" hidden style="margin-top:16px">
+      <div class="lbl">Send from this phone</div>
+      <p class="note" id="writenote">To mark tasks done and send notes from this phone, paste a write code here. Your mentor explains how to make one. It stays on this phone.</p>
+      <label for="writecode" hidden>Write code</label>
+      <input id="writecode" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Write code">
+      <button type="button" class="morebtn go" id="writego">Save</button>
+    </section>
+    <section class="card setup" id="pushcard" hidden style="margin-top:16px">
       <div class="lbl">Alerts</div>
       <p class="note" id="pushnote"></p>
       <button type="button" class="morebtn go" id="pushgo" hidden>Turn on notifications</button>
@@ -701,7 +719,7 @@ nav .count.hot{background:var(--accent-bg-subtle);color:var(--accent-text)}
     docs.slice(0,5).forEach(function(s){
       var d=s.data()||{}, done=d.status==="synced", row=el("div","row");
       row.appendChild(el("span",null,d.text||""));
-      row.appendChild(el("span","pill"+(done?" ok":""), done?(MARK.test(d.text||"")?"Recorded":"Planned"):"Waiting for sync"));
+      row.appendChild(el("span","pill"+(done?" ok":""), done?(MARK.test(d.text||"")?"Recorded":"Read"):"Waiting for sync"));
       box.appendChild(row);
       if(d.reply) box.appendChild(el("p","note",d.reply));
     });
@@ -733,7 +751,7 @@ nav .count.hot{background:var(--accent-bg-subtle);color:var(--accent-text)}
   form.addEventListener("submit", function(ev){
     ev.preventDefault();
     var text=ta.value.trim();
-    if(!text){ err.textContent="Type the task first."; err.hidden=false; ta.focus(); return; }
+    if(!text){ err.textContent="Type something first."; err.hidden=false; ta.focus(); return; }
     if(busy || !dbRef) return;
     busy=true; btn.disabled=true; err.hidden=true; saved.hidden=true;
     dbRef.collection("inbox").add({ text:text.slice(0,2000), createdAt:new Date().toISOString(), status:"new" })
@@ -770,16 +788,63 @@ nav .count.hot{background:var(--accent-bg-subtle);color:var(--accent-text)}
     renderBrief(s.brief);
     var newDate=!readDoc || !s.read || readDoc.date!==s.read.date;
     readDoc=s.read; if(readDoc && newDate){ openIdx=null; loadTicks(); } renderRead();
+    var seen={}; (Array.isArray(s.phone)?s.phone:[]).forEach(function(x){ if(x && x.id) seen[x.id]=x; });
+    var ob=outbox(), changed=false; ob.forEach(function(x){ var r=seen[x.id]; if(r && r.status==="synced" && x.status!=="synced"){ x.status="synced"; x.reply=r.reply||""; changed=true; } });
+    if(changed) saveOut(ob);
     renderGoals(s.goals); renderTasks(s.tasks); renderEvidence(s.evidence); renderStudy(s.study);
     syncedAt=s.meta&&s.meta.syncedAt?s.meta.syncedAt:null; renderSync();
+    arm(); drawOut();
   }
+
+  /* ---- sending from the phone: each note is encrypted here and posted to the site's own repository;
+          the Mac collects it within a minute or two (phone/pull.mjs) ---- */
+  var WKEY="mentor-write", OUTKEY="mentor-outbox", wtoken=stored(WKEY)||"";
+  var REPO=location.hostname.split(".")[0]+"/"+(location.pathname.split("/")[1]||"");
+  function b64u(u){ var t=""; for(var i=0;i<u.length;i++) t+=String.fromCharCode(u[i]); return btoa(t).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,""); }
+  function outbox(){ try{ var a=JSON.parse(stored(OUTKEY)||"[]"); return Array.isArray(a)?a:[]; }catch(e){ return []; } }
+  function saveOut(a){ try{ localStorage.setItem(OUTKEY, JSON.stringify(a.slice(0,40))); }catch(e){} }
+  function drawOut(){ renderInbox(outbox().map(function(x){ return {id:x.id, data:function(){ return x; }}; })); }
+  function gh(method, path, body){
+    return fetch("https://api.github.com/repos/"+REPO+path, {method:method, headers:{"Authorization":"Bearer "+wtoken, "Accept":"application/vnd.github+json", "Content-Type":"application/json"}, body:body?JSON.stringify(body):undefined})
+      .then(function(r){ if(!r.ok){ var e=new Error("http"); e.code=r.status; if(r.status===401){ wtoken=""; try{ localStorage.removeItem(WKEY); }catch(_){} arm(); } throw e; } return r.json(); });
+  }
+  var phoneDb={
+    collection:function(){ return { add:function(d){
+      var iv=crypto.getRandomValues(new Uint8Array(12));
+      return crypto.subtle.encrypt({name:"AES-GCM", iv:iv}, key, new TextEncoder().encode(JSON.stringify({text:d.text, createdAt:d.createdAt}))).then(function(ct){
+        var c=new Uint8Array(ct), all=new Uint8Array(12+c.length); all.set(iv,0); all.set(c,12);
+        return gh("POST", "/issues", {title:"note", body:b64u(all)});
+      }).then(function(issue){ var a=outbox(); a.unshift({id:"p"+issue.number, text:d.text, createdAt:d.createdAt, status:"new"}); saveOut(a); drawOut(); });
+    } }; },
+    doc:function(p){ var k=p.split("/"); return {
+      set:function(v){ if(k[0]==="ticks"){ try{ var t={}; for(var q in v) if(v[q]===true) t[q]=true; localStorage.setItem("mentor-ticks-"+k[1], JSON.stringify(t)); }catch(e){} } return Promise.resolve(); },
+      delete:function(){ var n=k[1].slice(1);
+        return gh("GET", "/issues/"+n).then(function(is){ if(is.state!=="open") throw new Error("gone"); return gh("PATCH", "/issues/"+n, {state:"closed"}); })
+          .then(function(){ saveOut(outbox().filter(function(x){ return x.id!==k[1]; })); drawOut(); });
+      }
+    }; }
+  };
+  function arm(){
+    var on=!!(key && wtoken);
+    dbRef=on?phoneDb:null;
+    show($("writecard"), !!key && !wtoken);
+    if(form){ if(on){ btn.disabled=false; ta.disabled=false; err.hidden=true; } else formOff(key?"To send from this phone, add a write code below.":"Unlock your records first."); }
+    if(tasksDoc) renderTasks(tasksDoc);
+  }
+  $("writego").addEventListener("click", function(){
+    var v=$("writecode").value.trim(); if(!v){ $("writecode").focus(); return; }
+    $("writego").disabled=true; wtoken=v;
+    gh("GET", "/issues?per_page=1").then(function(){ try{ localStorage.setItem(WKEY, v); }catch(e){} $("writecode").value=""; arm(); },
+      function(e){ wtoken=""; $("writenote").textContent="That code was refused ("+((e&&e.code)||"error")+"). Check it allows Issues: read and write on this one repository, then paste it again."; })
+      .then(function(){ $("writego").disabled=false; });
+  });
   function locked(msg){
-    show($("setup"), true); show($("pushcard"), false);
+    show($("setup"), true); show($("pushcard"), false); arm();
     if(msg) $("setupnote").textContent=msg;
     setNow("Set up","","Unlock your records","","","Paste your setup code above. You do this once.");
     $("synctext").textContent="Locked";
   }
-  function importKey(code){ return crypto.subtle.importKey("raw", unb64(code.trim()), {name:"AES-GCM"}, false, ["decrypt"]); }
+  function importKey(code){ return crypto.subtle.importKey("raw", unb64(code.trim()), {name:"AES-GCM"}, false, ["encrypt","decrypt"]); }
   function refresh(){
     if(!key) return Promise.resolve();
     return fetch("state.enc", {cache:"no-store"}).then(function(r){ if(!r.ok) throw new Error("http"); return r.arrayBuffer(); }).then(function(buf){
