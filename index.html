@@ -358,9 +358,9 @@ nav .count.hot{background:var(--accent-bg-subtle);color:var(--accent-text)}
   function show(n, on){ n.hidden=!on; }
   function cap(s){ s=String(s||""); return s.charAt(0).toUpperCase()+s.slice(1); }
   function emptyRow(text){ var e=el("p","empty",text); e.style.padding="16px 0"; return e; }
-  var TZ="America/Chicago";
+  var TZ; /* undefined = the clock of the device showing the page */
   var NAME="";
-  function chicago(){
+  function wallClock(){
     var p={}; try{
       new Intl.DateTimeFormat("en-US",{timeZone:TZ,year:"numeric",month:"numeric",day:"numeric",hour:"numeric",minute:"numeric",hour12:false}).formatToParts(new Date()).forEach(function(x){ p[x.type]=x.value; });
     }catch(e){ var n=new Date(); p={year:n.getFullYear(),month:n.getMonth()+1,day:n.getDate(),hour:n.getHours(),minute:n.getMinutes()}; }
@@ -369,7 +369,7 @@ nav .count.hot{background:var(--accent-bg-subtle);color:var(--accent-text)}
   }
   function clock(t){ var h=Math.floor(t/60)%24, m=t%60, ap=h>=12?"pm":"am"; h=h%12||12; return h+":"+("0"+m).slice(-2)+" "+ap; }
   function greet(){
-    var c=chicago();
+    var c=wallClock();
     $("greet").textContent=(c.h<5?"Still up":c.h<12?"Good morning":c.h<18?"Good afternoon":"Good evening")+(NAME?", "+NAME:"");
     try{ $("todayline").textContent=new Intl.DateTimeFormat("en-US",{weekday:"long",month:"long",day:"numeric",timeZone:TZ}).format(new Date()); }catch(e){}
   }
@@ -449,7 +449,7 @@ nav .count.hot{background:var(--accent-bg-subtle);color:var(--accent-text)}
   }
   function renderBrief(d){
     lastBrief=d; greet();
-    var now=chicago(), has=d && d.text, isToday=has && d.date===now.ymd;
+    var now=wallClock(), has=d && d.text, isToday=has && d.date===now.ymd;
     var p=parseBrief(has?d.text:"");
     var cur=null, nxt=null, after=null;
     if(isToday) p.blocks.forEach(function(b){
@@ -486,7 +486,7 @@ nav .count.hot{background:var(--accent-bg-subtle);color:var(--accent-text)}
   function renderRead(){
     var box=$("read"); clear(box);
     var items=readDoc && Array.isArray(readDoc.items)?readDoc.items:[];
-    var now=chicago();
+    var now=wallClock();
     if(!items.length){ box.appendChild(emptyRow("Today’s read has not arrived yet. It comes with the morning brief.")); $("readmeta").textContent=""; return; }
     var done=items.filter(function(_,i){ return ticks["i"+i]; }).length;
     var old=readDoc.date!==now.ymd;
@@ -545,7 +545,7 @@ nav .count.hot{background:var(--accent-bg-subtle);color:var(--accent-text)}
   var MONTHS={jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12};
   function dueDays(due){
     var m=String(due||"").match(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+(\d{1,2})\b/i); if(!m) return null;
-    var now=chicago(), mo=MONTHS[m[1].toLowerCase()], y=now.y; if(mo<now.m-6) y+=1; else if(mo>now.m+6) y-=1;
+    var now=wallClock(), mo=MONTHS[m[1].toLowerCase()], y=now.y; if(mo<now.m-6) y+=1; else if(mo>now.m+6) y-=1;
     return Math.round((Date.UTC(y,mo-1,+m[2])-Date.UTC(now.y,now.m-1,now.d))/86400000);
   }
   function dueChip(n){
@@ -784,7 +784,7 @@ nav .count.hot{background:var(--accent-bg-subtle);color:var(--accent-text)}
   function loadTicks(){ ticks={}; try{ var t=JSON.parse(stored("mentor-ticks-"+readDoc.date)||"{}"); for(var k in t) if(t[k]===true) ticks[k]=true; }catch(e){} }
   function apply(s){
     NAME=(s.meta&&s.meta.name)||"";
-    var c=chicago(); $("greet").textContent=(c.h<5?"Still up":c.h<12?"Good morning":c.h<18?"Good afternoon":"Good evening")+(NAME?", "+NAME:"");
+    var c=wallClock(); $("greet").textContent=(c.h<5?"Still up":c.h<12?"Good morning":c.h<18?"Good afternoon":"Good evening")+(NAME?", "+NAME:"");
     renderBrief(s.brief);
     var newDate=!readDoc || !s.read || readDoc.date!==s.read.date;
     readDoc=s.read; if(readDoc && newDate){ openIdx=null; loadTicks(); } renderRead();
